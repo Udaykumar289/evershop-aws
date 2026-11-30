@@ -1,0 +1,61 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: ap-south-2
+    AWS_ACCOUNT_ID: "267811819657"
+    IMAGE_REPO_NAME: evershop-app
+
+phases:
+  pre_build:
+    commands:
+      - export REPOSITORY_URI="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com/${IMAGE_REPO_NAME}"
+      - export IMAGE_TAG="$(printf '%s' "$CODEBUILD_RESOLVED_SOURCE_VERSION" | cut -c 1-12)-${CODEBUILD_BUILD_NUMBER}"
+      - export IMAGE_URI="${REPOSITORY_URI}:${IMAGE_TAG}"
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com"
+
+  build:
+    commands:
+      - docker build -t "$IMAGE_URI" .
+      - docker network create evershop-ci
+      - docker run -d --name evershop-ci-db --network evershop-ci -e POSTGRES_USER=evershop_ci -e POSTGRES_PASSWORD=ci_only_password -e POSTGRES_DB=evershop_ci postgres:16-alpine
+      - |
+        set -e
+        for i in $(seq 1 60); do
+          if docker exec evershop-ci-db pg_isready -U evershop_ci -d evershop_ci; then
+            break
+          fi
+          sleep 2
+        done
+        docker exec evershop-ci-db pg_isready -U evershop_ci -d evershop_ci
+        docker run -d --name evershop-ci-app --network evershop-ci -p 3000:3000 \
+          -e NODE_ENV=production \
+          -e DB_HOST=evershop-ci-db \
+          -e DB_PORT=5432 \
+          -e DB_NAME=evershop_ci \
+          -e DB_USER=evershop_ci \
+          -e DB_PASSWORD=ci_only_password \
+          -e DB_SSLMODE=disable \
+          "$IMAGE_URI"
+        for i in $(seq 1 60); do
+          if curl -fsS http://127.0.0.1:3000/ -o /dev/null; then
+            echo "EverShop smoke test passed"
+            exit 0
+          fi
+          sleep 5
+        done
+        docker logs evershop-ci-app
+        echo "EverShop smoke test failed"
+        exit 1
+    finally:
+      - docker rm -f evershop-ci-app evershop-ci-db 2>/dev/null || true
+      - docker network rm evershop-ci 2>/dev/null || true
+
+  post_build:
+    commands:
+      - docker push "$IMAGE_URI"
+      - printf '[{"name":"evershop","imageUri":"%s"}]' "$IMAGE_URI" > imagedefinitions.json
+
+artifacts:
+  files:
+    - imagedefinitions.json
