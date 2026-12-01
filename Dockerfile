@@ -6,6 +6,7 @@ USER node
 COPY --chown=node:node package*.json ./
 RUN npm ci --omit=dev
 COPY --chown=node:node . .
+RUN node -e "require('node:fs').cpSync('extensions/evershop_s3_images/src', 'extensions/evershop_s3_images/dist', { recursive: true })"
 RUN npx evershop build
 ENV NODE_ENV=production PORT=3000
 EXPOSE 3000
