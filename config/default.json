@@ -1,0 +1,12 @@
+{
+  "system": {
+    "extensions": [
+      {
+        "name": "evershop_s3_images",
+        "resolve": "extensions/evershop_s3_images",
+        "enabled": true,
+        "priority": 10
+      }
+    ]
+  }
+}

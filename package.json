@@ -12,6 +12,8 @@
     "start": "npx evershop start"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1182.0",
+    "@aws-sdk/s3-request-presigner": "^3.1182.0",
     "@evershop/evershop": "^2.3.0"
   }
 }
