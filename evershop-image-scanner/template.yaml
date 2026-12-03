@@ -1,0 +1,202 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Private S3 image quarantine and ClamAV scan for Evershop
+
+Parameters:
+  ImagesBucketName:
+    Type: String
+    Description: Existing private CloudFront origin bucket for clean product images
+  IncomingPrefix:
+    Type: String
+    Default: incoming/
+  ProductPrefix:
+    Type: String
+    Default: products/
+  QuarantinePrefix:
+    Type: String
+    Default: quarantine/
+
+Resources:
+  IncomingImagesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireScannedStagingObjects
+            Status: Enabled
+            Prefix: incoming/
+            ExpirationInDays: 3
+          - Id: ExpireQuarantinedObjects
+            Status: Enabled
+            Prefix: quarantine/
+            ExpirationInDays: 30
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - '*'
+            AllowedMethods:
+              - PUT
+            AllowedHeaders:
+              - '*'
+            ExposedHeaders:
+              - ETag
+            MaxAge: 3000
+      NotificationConfiguration:
+        EventBridgeConfiguration:
+          EventBridgeEnabled: true
+
+  IncomingImagesBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref IncomingImagesBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt IncomingImagesBucket.Arn
+              - !Sub '${IncomingImagesBucket.Arn}/*'
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  ScannerFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      DockerContext: .
+      Dockerfile: Dockerfile
+      DockerTag: clamav-scanner-v1
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-image-scanner'
+      PackageType: Image
+      Architectures:
+        - x86_64
+      Timeout: 900
+      MemorySize: 3008
+      EphemeralStorage:
+        Size: 10240
+      Environment:
+        Variables:
+          PRODUCT_IMAGES_BUCKET: !Ref ImagesBucketName
+          STAGING_BUCKET: !Ref IncomingImagesBucket
+          INCOMING_PREFIX: !Ref IncomingPrefix
+          PRODUCT_PREFIX: !Ref ProductPrefix
+          QUARANTINE_PREFIX: !Ref QuarantinePrefix
+          MAX_FILE_SIZE_BYTES: '10485760'
+          CLAM_DB_DIR: /tmp/clamav
+      Policies:
+        - Statement:
+            - Sid: ReadOnlyIncomingObjects
+              Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${IncomingImagesBucket}/${IncomingPrefix}*'
+            - Sid: ReadAndWriteScanTags
+              Effect: Allow
+              Action:
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+              Resource: !Sub 'arn:${AWS::Partition}:s3:::${IncomingImagesBucket}/${IncomingPrefix}*'
+            - Sid: StoreCleanAndQuarantinedObjects
+              Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:s3:::${ImagesBucketName}/${ProductPrefix}*'
+                - !Sub 'arn:${AWS::Partition}:s3:::${IncomingImagesBucket}/${QuarantinePrefix}*'
+            - Sid: WriteFunctionLogs
+              Effect: Allow
+              Action:
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}-image-scanner:*'
+
+  ScannerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-image-scanner'
+      RetentionInDays: 30
+
+  S3ObjectCreatedRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Start scanning each newly staged image
+      State: ENABLED
+      EventPattern:
+        source:
+          - aws.s3
+        detail-type:
+          - Object Created
+        detail:
+          bucket:
+            name:
+              - !Ref IncomingImagesBucket
+          object:
+            key:
+              - prefix: !Ref IncomingPrefix
+      Targets:
+        - Id: ScannerLambda
+          Arn: !GetAtt ScannerFunction.Arn
+          DeadLetterConfig:
+            Arn: !GetAtt ScannerDeadLetterQueue.Arn
+          RetryPolicy:
+            MaximumEventAgeInSeconds: 3600
+            MaximumRetryAttempts: 5
+
+  ScannerInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ScannerFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt S3ObjectCreatedRule.Arn
+
+  ScannerDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  EventBridgeDeadLetterQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref ScannerDeadLetterQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridgeToSendFailedEvents
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt ScannerDeadLetterQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt S3ObjectCreatedRule.Arn
+
+Outputs:
+  IncomingImagesBucketName:
+    Description: Private staging bucket name for the ECS task environment variable
+    Value: !Ref IncomingImagesBucket
+  ScannerFunctionArn:
+    Description: Scanner Lambda ARN
+    Value: !GetAtt ScannerFunction.Arn
+  FailedScanEventsQueueUrl:
+    Description: Queue for events that could not be scanned after retries
+    Value: !Ref ScannerDeadLetterQueue

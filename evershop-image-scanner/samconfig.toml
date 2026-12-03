@@ -1,0 +1,35 @@
+# More information about the configuration file can be found here:
+# # https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/serverless-sam-cli-config.html
+version = 0.1
+
+[default.global.parameters]
+stack_name = "evershop-image-scanner"
+region = "ap-south-2"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+resolve_s3 = true
+s3_prefix = "evershop-image-scanner"
+region = "ap-south-2"
+parameter_overrides = "ImagesBucketName=\"evershop-product-images-267811819657-ap-south-2\" IncomingPrefix=\"incoming/\" ProductPrefix=\"products/\" QuarantinePrefix=\"quarantine/\""
+image_repositories = ["ScannerFunction=267811819657.dkr.ecr.ap-south-2.amazonaws.com/evershopimagescanner2d8d6fd0/scannerfunction995d4641repo"]
+
+[default.package.parameters]
+resolve_s3 = true
+
+[default.sync.parameters]
+watch = true
+
+[default.local_start_api.parameters]
+warm_containers = "EAGER"
+
+[default.local_start_lambda.parameters]
+warm_containers = "EAGER"
