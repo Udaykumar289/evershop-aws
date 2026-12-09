@@ -116,6 +116,7 @@ Resources:
               Effect: Allow
               Action:
                 - s3:PutObject
+                - s3:PutObjectTagging
               Resource:
                 - !Sub 'arn:${AWS::Partition}:s3:::${ImagesBucketName}/${ProductPrefix}*'
                 - !Sub 'arn:${AWS::Partition}:s3:::${IncomingImagesBucket}/${QuarantinePrefix}*'

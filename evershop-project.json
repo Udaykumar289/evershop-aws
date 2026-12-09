@@ -1,12 +1,7 @@
 {
   "name": "evershop_project",
   "version": "1.0.0",
-  "description": "",
-  "license": "ISC",
-  "type": "module",
-  "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
     "setup": "evershop install",
     "dev": "npx evershop dev",
     "build": "npx evershop build",
@@ -15,4 +10,3 @@
   "dependencies": {
     "@evershop/evershop": "^2.3.0"
   }
-}

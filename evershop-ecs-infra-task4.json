@@ -1,0 +1,207 @@
+{
+    "AWSTemplateFormatVersion":  "2010-09-09",
+    "Description":  "The template used to create an ECS Cluster from the ECS Console.",
+    "Parameters":  {
+                       "ECSClusterName":  {
+                                              "Type":  "String",
+                                              "Description":  "Specifies the ECS Cluster Name with which the resources would be associated",
+                                              "Default":  "evershop-cluster"
+                                          },
+                       "SecurityGroupIds":  {
+                                                "Type":  "CommaDelimitedList",
+                                                "Description":  "Optional - Specifies the Comma separated list of the Security Group Id of an existing Security Group.",
+                                                "Default":  ""
+                                            },
+                       "VpcId":  {
+                                     "Type":  "String",
+                                     "Description":  "Optional - Specifies the ID of an existing VPC in which to launch your container instances. If you specify a VPC ID, you must specify a list of existing subnets in that VPC. If you do not specify a VPC ID, a new VPC is created with at least 1 subnet.",
+                                     "Default":  "",
+                                     "AllowedPattern":  "^(?:vpc-[0-9a-f]{8,17}|)$",
+                                     "ConstraintDescription":  "VPC Id must begin with \u0027vpc-\u0027 and have a valid uuid"
+                                 },
+                       "SubnetIds":  {
+                                         "Type":  "CommaDelimitedList",
+                                         "Description":  "Optional - Specifies the Comma separated list of existing VPC Subnet Ids where ECS instances will run",
+                                         "Default":  ""
+                                     },
+                       "LatestECSOptimizedAMI":  {
+                                                     "Description":  "AMI ID",
+                                                     "Type":  "AWS::SSM::Parameter::Value\u003cAWS::EC2::Image::Id\u003e",
+                                                     "Default":  "/aws/service/ecs/optimized-ami/amazon-linux-2023/recommended/image_id"
+                                                 },
+                       "Ec2InstanceProfileArn":  {
+                                                     "Type":  "String",
+                                                     "Description":  "Specifies the Name or the Amazon Resource Name (ARN) of the instance profile associated with the IAM role for the instance",
+                                                     "Default":  "arn:aws:iam::267811819657:instance-profile/evershop-ecs-instance-role"
+                                                 }
+                   },
+    "Resources":  {
+                      "ECSCluster":  {
+                                         "Type":  "AWS::ECS::Cluster",
+                                         "Properties":  {
+                                                            "ClusterName":  {
+                                                                                "Ref":  "ECSClusterName"
+                                                                            },
+                                                            "ClusterSettings":  [
+                                                                                    {
+                                                                                        "Name":  "containerInsights",
+                                                                                        "Value":  "disabled"
+                                                                                    }
+                                                                                ],
+                                                            "Configuration":  {
+                                                                                  "ExecuteCommandConfiguration":  {
+                                                                                                                      "Logging":  "DEFAULT"
+                                                                                                                  }
+                                                                              },
+                                                            "Tags":  [
+
+                                                                     ]
+                                                        }
+                                     },
+                      "ECSLaunchTemplate":  {
+                                                "Type":  "AWS::EC2::LaunchTemplate",
+                                                "DependsOn":  "ECSCluster",
+                                                "Properties":  {
+                                                                   "LaunchTemplateData":  {
+                                                                                              "ImageId":  {
+                                                                                                              "Ref":  "LatestECSOptimizedAMI"
+                                                                                                          },
+                                                                                              "NetworkInterfaces":  [
+                                                                                                                        {
+                                                                                                                            "AssociatePublicIpAddress":  true,
+                                                                                                                            "DeviceIndex":  0,
+                                                                                                                            "DeleteOnTermination":  true,
+                                                                                                                            "Groups":  {
+                                                                                                                                           "Ref":  "SecurityGroupIds"
+                                                                                                                                       }
+                                                                                                                        }
+                                                                                                                    ],
+                                                                                              "InstanceType":  "t3.small",
+                                                                                              "IamInstanceProfile":  {
+                                                                                                                         "Arn":  {
+                                                                                                                                     "Ref":  "Ec2InstanceProfileArn"
+                                                                                                                                 }
+                                                                                                                     },
+                                                                                              "UserData":  {
+                                                                                                               "Fn::Base64":  {
+                                                                                                                                  "Fn::Sub":  [
+                                                                                                                                                  "#!/bin/bash \necho ECS_CLUSTER=${ClusterName} \u003e\u003e /etc/ecs/ecs.config;",
+                                                                                                                                                  {
+                                                                                                                                                      "ClusterName":  {
+                                                                                                                                                                          "Ref":  "ECSClusterName"
+                                                                                                                                                                      }
+                                                                                                                                                  }
+                                                                                                                                              ]
+                                                                                                                              }
+                                                                                                           }
+                                                                                          }
+                                                               }
+                                            },
+                      "ECSAutoScalingGroup":  {
+                                                  "Type":  "AWS::AutoScaling::AutoScalingGroup",
+                                                  "DependsOn":  "ECSCluster",
+                                                  "Properties":  {
+                                                                     "MinSize":  2,
+                                                                     "MaxSize":  4,
+                                                                     "DesiredCapacity":  2,
+                                                                     "VPCZoneIdentifier":  {
+                                                                                               "Ref":  "SubnetIds"
+                                                                                           },
+                                                                     "Tags":  [
+                                                                                  {
+                                                                                      "Key":  "Name",
+                                                                                      "PropagateAtLaunch":  true,
+                                                                                      "Value":  {
+                                                                                                    "Fn::Join":  [
+                                                                                                                     " - ",
+                                                                                                                     [
+                                                                                                                         "ECS Instance",
+                                                                                                                         {
+                                                                                                                             "Ref":  "ECSClusterName"
+                                                                                                                         }
+                                                                                                                     ]
+                                                                                                                 ]
+                                                                                                }
+                                                                                  }
+                                                                              ],
+                                                                     "MixedInstancesPolicy":  {
+                                                                                                  "LaunchTemplate":  {
+                                                                                                                         "LaunchTemplateSpecification":  {
+                                                                                                                                                             "LaunchTemplateId":  {
+                                                                                                                                                                                      "Ref":  "ECSLaunchTemplate"
+                                                                                                                                                                                  },
+                                                                                                                                                             "Version":  {
+                                                                                                                                                                             "Fn::GetAtt":  [
+                                                                                                                                                                                                "ECSLaunchTemplate",
+                                                                                                                                                                                                "LatestVersionNumber"
+                                                                                                                                                                                            ]
+                                                                                                                                                                         }
+                                                                                                                                                         },
+                                                                                                                         "Overrides":  [
+                                                                                                                                           {
+                                                                                                                                               "InstanceType":  "t3.small"
+                                                                                                                                           },
+                                                                                                                                           {
+                                                                                                                                               "InstanceType":  "t3a.small"
+                                                                                                                                           }
+                                                                                                                                       ]
+                                                                                                                     },
+                                                                                                  "InstancesDistribution":  {
+                                                                                                                                "OnDemandAllocationStrategy":  "prioritized",
+                                                                                                                                "OnDemandBaseCapacity":  1,
+                                                                                                                                "OnDemandPercentageAboveBaseCapacity":  0,
+                                                                                                                                "SpotAllocationStrategy":  "price-capacity-optimized"
+                                                                                                                            }
+                                                                                              }
+                                                                 }
+                                              },
+                      "AsgCapacityProvider":  {
+                                                  "Type":  "AWS::ECS::CapacityProvider",
+                                                  "Properties":  {
+                                                                     "AutoScalingGroupProvider":  {
+                                                                                                      "AutoScalingGroupArn":  {
+                                                                                                                                  "Ref":  "ECSAutoScalingGroup"
+                                                                                                                              },
+                                                                                                      "ManagedScaling":  {
+                                                                                                                             "Status":  "ENABLED",
+                                                                                                                             "TargetCapacity":  100
+                                                                                                                         },
+                                                                                                      "ManagedTerminationProtection":  "DISABLED"
+                                                                                                  }
+                                                                 }
+                                              },
+                      "ClusterCPAssociation":  {
+                                                   "Type":  "AWS::ECS::ClusterCapacityProviderAssociations",
+                                                   "DependsOn":  "ECSCluster",
+                                                   "Properties":  {
+                                                                      "Cluster":  {
+                                                                                      "Ref":  "ECSClusterName"
+                                                                                  },
+                                                                      "CapacityProviders":  [
+                                                                                                "FARGATE",
+                                                                                                "FARGATE_SPOT",
+                                                                                                {
+                                                                                                    "Ref":  "AsgCapacityProvider"
+                                                                                                }
+                                                                                            ],
+                                                                      "DefaultCapacityProviderStrategy":  [
+                                                                                                              {
+                                                                                                                  "Base":  0,
+                                                                                                                  "Weight":  1,
+                                                                                                                  "CapacityProvider":  {
+                                                                                                                                           "Ref":  "AsgCapacityProvider"
+                                                                                                                                       }
+                                                                                                              }
+                                                                                                          ]
+                                                                  }
+                                               }
+                  },
+    "Outputs":  {
+                    "ECSCluster":  {
+                                       "Description":  "The created cluster.",
+                                       "Value":  {
+                                                     "Ref":  "ECSCluster"
+                                                 }
+                                   }
+                }
+}
